@@ -2,3 +2,6 @@
 .env
 .env.local
 .env.*.local
+
+# 레시피 CSV (앱 저장소 data/에 넣어 쓰는 파일)
+/data

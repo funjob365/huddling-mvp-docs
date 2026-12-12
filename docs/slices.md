@@ -1,7 +1,7 @@
 # 버티컬 슬라이스 목록
 
 - 작성일: 2026-12-12 · 상태: 계획 (코드 작성 전)
-- 근거 문서: `04_prd.md`, `03_survey_evening_domain-story.md`, `docs/decisions.md`
+- 근거 문서: `04_prd.md`, `03_survey_evening_domain-story.md`, `docs/decisions.md` (2026-12-13: D1 변경에 맞춰 S1 수정)
   - 요청하신 `docs/03_domain-story.md`는 저장소에 없다. PRD 핵심 흐름의 근거인 `03_survey_evening_domain-story.md`(바뀐 방식)를 대신 썼다.
 - 전제: Vercel 배포와 Supabase DB 연결은 이미 되어 있다. 화면은 기능만 확인할 수 있는 아주 간단한 UI로 만든다.
 - 기술 전제: `.env.local`의 `NEXT_PUBLIC_` 변수 이름에 맞춰 Next.js(App Router)로 본다. "서버"는 Next.js 서버 코드(Route Handler)나 Supabase DB 함수를 말한다.
@@ -18,7 +18,7 @@
 
 | # | 장면 | 구분 | 먼저 끝나야 할 슬라이스 | 상태 |
 |---|---|---|---|---|
-| S1 | 운영자가 공공데이터 레시피를 넣어 두고, 레시피 한 개를 열어 본다 | **MVP 필수** | 없음 | [ ] |
+| S1 | 운영자가 검토한 레시피 CSV 40개를 넣어 두고, 레시피 한 개를 열어 본다 | **MVP 필수** | 없음 | [ ] |
 | S2 | 요리하는 사람이 첫 화면에 들어와 재료 칩을 본다 | **MVP 필수** | S1 | [ ] |
 | S3 | 요리하는 사람이 재료를 골라 맞는 레시피를 받고 하나를 연다 | **MVP 필수** | S2 | [ ] |
 | S4 | 요리하는 사람이 메뉴 이름으로 레시피를 찾는다 | 나중 | S3 | [ ] |
@@ -38,7 +38,7 @@
 
 | 표 | 칼럼 | 만드는 슬라이스 |
 |---|---|---|
-| `recipes` | `id` bigint PK(공공데이터 레시피 코드), `name` text, `cook_time_min` int null, `created_at` timestamptz | S1 |
+| `recipes` | `id` bigint PK(CSV의 recipe_id), `name` text, `cook_time_min` int null, `created_at` timestamptz | S1 |
 | `ingredients` | `id` bigint PK, `name` text unique(정리된 이름), `is_chip` bool default false, `chip_group` text null('주재료'·'채소'), `chip_order` int null | S1 (칩 칼럼은 S2에서 채움) |
 | `recipe_ingredients` | `recipe_id` FK, `ingredient_id` FK, `kind` text('main'·'sub'·'seasoning'), `amount` text null, `original_name` text, PK(`recipe_id`,`ingredient_id`) | S1 |
 | `recipe_steps` | `recipe_id` FK, `step_no` int, `description` text, PK(`recipe_id`,`step_no`) | S1 |
@@ -58,23 +58,27 @@
 
 ## S1. 레시피 데이터 넣기 + 레시피 보기 · **MVP 필수**
 
-- **도메인 스토리:** [운영자]가 → {농식품부 레시피 공공데이터}를 서비스에 넣어 둔다 → [요리하는 사람]이 레시피 한 개를 열면 재료(주재료·부재료·양념)와 만드는 단계가 보인다.
+- **도메인 스토리:** [운영자]가 → {검토한 레시피 CSV 40개}를 서비스에 넣어 둔다 → [요리하는 사람]이 레시피 한 개를 열면 재료(주재료·부재료·양념)와 만드는 단계가 보인다.
   - 운영자는 도메인 스토리에 없는 행위자다. 핵심 흐름 2번 "레시피를 받는다"가 되려면 이 일이 먼저 있어야 한다.
 - **화면:** `/recipes/[id]`
   - 상태: 불러오는 중 / 레시피 있음(이름, 조리 시간, 재료를 주재료·부재료·양념으로 나눠 표시, 단계 번호와 설명) / 없는 레시피(404 문구)
 - **서버:**
-  - 한 번 실행하는 가져오기 스크립트(운영자 PC에서 실행, service_role 키 사용). 공공데이터의 레시피 기본정보·재료정보·과정정보를 읽어 4개 표에 넣는다.
-  - 재료 이름 정리: 같은 재료의 다른 이름(예: 달걀/계란)은 스크립트 안의 대응표로 하나로 맞춘다(D4).
-  - 재료 구분: 공공데이터의 주재료·부재료·양념 구분을 `kind`에 넣는다. 구분이 없으면 이 슬라이스에서 규칙을 정한다(D1 확인 항목).
+  - 한 번 실행하는 가져오기 스크립트(운영자 PC에서 실행, `.env.local`의 service_role 키 사용). `data/` 폴더의 CSV 3개를 읽어 4개 표에 넣는다.
+    - `data/recipes.csv`: `recipe_id`, `name`, `cook_time_min`
+    - `data/recipe_ingredients.csv`: `recipe_id`, `ingredient_name`, `kind`(main·sub·seasoning), `amount`
+    - `data/recipe_steps.csv`: `recipe_id`, `step_no`, `description`
+    - 파일은 UTF-8(BOM 포함) CSV다.
+  - 재료 이름은 CSV에서 이미 하나로 맞춰져 있다. `ingredient_name`으로 `ingredients`에 넣거나 찾아서 id를 연결한다.
   - 다시 실행해도 중복되지 않게 한다(upsert).
   - 레시피 화면은 공개 키로 표를 읽는다.
 - **DB:** `recipes`, `ingredients`(id, name만), `recipe_ingredients`, `recipe_steps` 생성
 - **권한:** 4개 표 모두 RLS 켜기. 앱은 select만 허용, insert·update·delete 정책 없음. 쓰기는 service_role(스크립트)과 대시보드만.
 - **완료 조건:**
-  - 브라우저에서 Supabase 대시보드를 열면 `recipes`에 공공데이터 레시피 수만큼 행이 보인다.
-  - 브라우저에서 `/recipes/{아무 레시피 id}`를 열면 이름, 조리 시간, 구분된 재료 목록, 단계가 보인다.
-  - 없는 id를 열면 "레시피를 찾을 수 없어요"가 보인다.
-- **연결된 PRD 기준:** 핵심 흐름 2 · (지킬 것 ②는 S6에서 지킴. 원본은 5가지·5단계를 넘을 수 있음, D1-c)
+  - 브라우저에서 Supabase 대시보드를 열면 `recipes`에 40행, `recipe_steps`에 163행, `recipe_ingredients`에 197행이 보인다.
+  - 브라우저에서 `/recipes/1`을 열면 "계란볶음밥", 조리 시간 10분, 주재료(밥·계란)·부재료(대파)·양념(간장·식용유·소금), 단계 5개가 보인다.
+  - 없는 id(예: `/recipes/999`)를 열면 "레시피를 찾을 수 없어요"가 보인다.
+  - 스크립트를 한 번 더 실행해도 행 수가 늘지 않는다.
+- **연결된 PRD 기준:** 핵심 흐름 2 · 지킬 것 ②(원본도 5가지·5단계 이하, D1)
 - **상태:** [ ]
 
 ## S2. 첫 화면 진입 · **MVP 필수**
@@ -84,7 +88,7 @@
   - 상태: 칩 불러오는 중 / 칩 목록(눌러서 선택·해제, 선택 개수 표시) / 아무것도 안 고름("추천 받기" 버튼 비활성)
   - 처음 방문이면 브라우저에 익명 기기 ID(무작위 UUID)를 만들어 localStorage에 저장한다(D7).
 - **서버:**
-  - 칩 목록 정하기(한 번): `recipe_ingredients`에서 주재료·부재료로 자주 나오는 재료 약 30개를 골라 `is_chip`·`chip_group`·`chip_order`를 채운다. SQL 한 번 실행 또는 대시보드 수정.
+  - 칩 목록 정하기(한 번): `recipe_ingredients`에서 주재료·부재료(현재 34개) 중 약 30개를 골라 `is_chip`·`chip_group`·`chip_order`를 채운다. SQL 한 번 실행 또는 대시보드 수정.
   - 첫 화면은 공개 키로 `is_chip = true`인 재료를 읽는다.
   - 화면이 열리면 `first_view` 이벤트를 `events`에 넣는다.
 - **DB:** `ingredients`에 `is_chip`, `chip_group`, `chip_order` 칼럼 추가 · `events` 표 생성
@@ -242,7 +246,7 @@
 
 | 준비 | 필요한 슬라이스 |
 |---|---|
-| 공공데이터포털에서 농식품부 레시피 데이터(기본·재료·과정) 받기, 이용 조건 확인 | S1 |
+| 레시피 CSV 3개를 `data/`에 넣고 운영자가 내용 검토 | S1 |
 | 운영자 PC에 service_role 키 준비 (가져오기 스크립트용, GitHub에 올리지 않기) | S1 |
 | Claude API 키를 Vercel 서버 환경 변수에 등록 | S6 |
 | service_role 키를 Vercel 서버 환경 변수에 등록 | S7 |
